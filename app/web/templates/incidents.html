@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}Incidents · IT Monitor Pro{% endblock %}
+
+{% block content %}
+<section class="page-head">
+    <div>
+        <h1>Incidents</h1>
+        <p class="muted">{{ pagination.total }} total · page {{ pagination.page }} of {{ pagination.pages or 1 }}</p>
+    </div>
+
+    <form class="filter-bar" method="get" action="{{ url_for('web.incidents') }}">
+        <select name="status" onchange="this.form.submit()">
+            <option value="">All statuses</option>
+            {% for s in statuses %}
+            <option value="{{ s }}" {{ 'selected' if status_filter == s }}>{{ s }}</option>
+            {% endfor %}
+        </select>
+        <select name="severity" onchange="this.form.submit()">
+            <option value="">All severities</option>
+            {% for s in severities %}
+            <option value="{{ s }}" {{ 'selected' if severity_filter == s }}>{{ s }}</option>
+            {% endfor %}
+        </select>
+        <button type="submit" class="btn-ghost">Filter</button>
+        {% if status_filter or severity_filter %}
+        <a class="btn-ghost" href="{{ url_for('web.incidents') }}">Clear</a>
+        {% endif %}
+    </form>
+</section>
+
+<div class="panel">
+    {% if incidents %}
+    <table class="data-table data-table-full">
+        <thead>
+            <tr>
+                <th>#</th><th>Title</th><th>Severity</th><th>Status</th>
+                <th>Category</th><th>Source</th><th>SLA</th><th>Created</th>
+            </tr>
+        </thead>
+        <tbody>
+        {% for inc in incidents %}
+            <tr class="{{ 'row-breach' if inc.is_sla_breached() }}">
+                <td>{{ inc.id }}</td>
+                <td class="cell-title">
+                    {{ inc.title }}
+                    {% if inc.is_sla_breached() %}
+                    <span class="chip chip-breach">SLA</span>
+                    {% endif %}
+                </td>
+                <td><span class="chip chip-sev-{{ inc.severity.value }}">{{ inc.severity.value }}</span></td>
+                <td><span class="chip chip-st-{{ inc.status.value }}">{{ inc.status.value }}</span></td>
+                <td>{{ inc.category.value }}</td>
+                <td class="muted">{{ inc.source.value }}</td>
+                <td class="num">{{ inc.sla_minutes or '—' }} min</td>
+                <td class="muted">{{ inc.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <p class="empty">
+        {% if status_filter or severity_filter %}
+        No incidents match the current filters.
+        {% else %}
+        No incidents yet — everything is quiet. 🎉
+        {% endif %}
+    </p>
+    {% endif %}
+</div>
+
+{% if pagination.pages > 1 %}
+<nav class="pager">
+    {% if pagination.has_prev %}
+    <a class="btn-ghost"
+       href="{{ url_for('web.incidents', page=pagination.page - 1, status=status_filter or None, severity=severity_filter or None) }}">← Prev</a>
+    {% endif %}
+    <span class="muted">Page {{ pagination.page }} / {{ pagination.pages }}</span>
+    {% if pagination.has_next %}
+    <a class="btn-ghost"
+       href="{{ url_for('web.incidents', page=pagination.page + 1, status=status_filter or None, severity=severity_filter or None) }}">Next →</a>
+    {% endif %}
+</nav>
+{% endif %}
+{% endblock %}

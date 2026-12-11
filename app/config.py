@@ -71,6 +71,12 @@ class TestingConfig(BaseConfig):
     JWT_ACCESS_TOKEN_EXPIRES = False  # tokens never expire during tests
     WTF_CSRF_ENABLED = False           # disable CSRF for easier testing
 
+    # HS256 requires a key of >= 32 bytes (RFC 7518 §3.2). The dev default
+    # is intentionally short so it is obvious it must be replaced; tests
+    # must not trigger PyJWT's InsecureKeyLengthWarning.
+    JWT_SECRET_KEY = "testing-jwt-secret-key-at-least-32-bytes-long!"
+    SECRET_KEY = "testing-secret-key-at-least-32-bytes-long-for-sessions!"
+
 
 class ProductionConfig(BaseConfig):
     """Production configuration — all secrets from environment variables."""
