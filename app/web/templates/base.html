@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}IT Monitor Pro{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('web.static', filename='css/dashboard.css') }}">
+    {% block head %}{% endblock %}
+</head>
+<body>
+{% if user %}
+<header class="topbar">
+    <div class="topbar-brand">
+        <span class="brand-mark">🖥️</span>
+        <strong>IT Monitor Pro</strong>
+        <span class="brand-tag">dashboard</span>
+    </div>
+    <nav class="topbar-nav">
+        <a href="{{ url_for('web.dashboard') }}"
+           class="{{ 'active' if request.endpoint == 'web.dashboard' }}">Overview</a>
+        <a href="{{ url_for('web.incidents') }}"
+           class="{{ 'active' if request.endpoint == 'web.incidents' }}">Incidents</a>
+        <a href="/" target="_blank" rel="noopener">API ↗</a>
+    </nav>
+    <div class="topbar-user">
+        <span class="user-role role-{{ user.role }}">{{ user.role }}</span>
+        <span>{{ user.full_name }}</span>
+        <a class="btn-logout" href="{{ url_for('web.logout') }}">Logout</a>
+    </div>
+</header>
+{% endif %}
+
+<main class="content">
+    {% block content %}{% endblock %}
+</main>
+
+<footer class="footer">
+    IT Monitor Pro &middot; built by Santo António &middot;
+    <a href="/" target="_blank" rel="noopener">REST API</a>
+</footer>
+
+{% block scripts %}{% endblock %}
+</body>
+</html>

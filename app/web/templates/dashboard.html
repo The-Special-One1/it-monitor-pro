@@ -1,0 +1,250 @@
+{% extends "base.html" %}
+{% block title %}Overview · IT Monitor Pro{% endblock %}
+
+{% block head %}
+<script src="{{ url_for('web.static', filename='vendor/chart.umd.min.js') }}"></script>
+{% endblock %}
+
+{% block content %}
+<section class="page-head">
+    <div>
+        <h1>System overview</h1>
+        <p class="muted">Host <strong>{{ snapshot.hostname }}</strong>
+            &middot; snapshot {{ snapshot.timestamp }}</p>
+    </div>
+    <div class="overall-badge status-{{ snapshot.cpu.status }}">
+        CPU {{ snapshot.cpu.status }} · MEM {{ snapshot.memory.status }} · DISK {{ snapshot.disk.status }}
+    </div>
+</section>
+
+<!-- ================= KPI CARDS ================= -->
+<section class="kpi-grid">
+    <div class="kpi-card">
+        <div class="kpi-value">{{ kpis.open }}</div>
+        <div class="kpi-label">Open incidents</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-value">{{ kpis.in_progress }}</div>
+        <div class="kpi-label">In progress</div>
+    </div>
+    <div class="kpi-card kpi-critical">
+        <div class="kpi-value">{{ kpis.critical }}</div>
+        <div class="kpi-label">Critical (active)</div>
+    </div>
+    <div class="kpi-card kpi-breach">
+        <div class="kpi-value">{{ kpis.sla_breached }}</div>
+        <div class="kpi-label">SLA breached</div>
+    </div>
+    <div class="kpi-card">
+        <div class="kpi-value">{{ kpis.resolved_today }}</div>
+        <div class="kpi-label">Resolved today</div>
+    </div>
+</section>
+
+<!-- ================= LIVE METRICS ================= -->
+<section class="chart-grid">
+    <div class="panel">
+        <div class="panel-head">
+            <h2>CPU usage</h2>
+            <span class="live-dot" title="refreshes every 5s">live</span>
+        </div>
+        <div class="chart-box"><canvas id="cpuChart"></canvas></div>
+        <div class="panel-foot" id="cpuFoot">
+            {{ snapshot.cpu.usage_percent }}% of {{ snapshot.cpu.core_count_logical }} cores
+            {% if snapshot.cpu.frequency_mhz %} · {{ snapshot.cpu.frequency_mhz }} MHz{% endif %}
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-head">
+            <h2>Memory</h2>
+            <span class="live-dot">live</span>
+        </div>
+        <div class="chart-box"><canvas id="memChart"></canvas></div>
+        <div class="panel-foot" id="memFoot">
+            {{ snapshot.memory.ram.used_gb }} / {{ snapshot.memory.ram.total_gb }} GB RAM
+            ({{ snapshot.memory.ram.usage_percent }}%) · swap {{ snapshot.memory.swap.usage_percent }}%
+        </div>
+    </div>
+
+    <div class="panel">
+        <div class="panel-head">
+            <h2>Disk usage</h2>
+        </div>
+        <div class="chart-box chart-box-bars"><canvas id="diskChart"></canvas></div>
+        <div class="panel-foot" id="diskFoot">
+            worst partition {{ snapshot.disk.worst_usage_percent }}%
+        </div>
+    </div>
+</section>
+
+<!-- ================= NETWORK + RECENT ================= -->
+<section class="lower-grid">
+    <div class="panel">
+        <div class="panel-head"><h2>Network I/O</h2></div>
+        <table class="mini-table">
+            <tr><td>Sent</td><td class="num" id="netSent">{{ snapshot.network.bytes_sent_mb }} MB</td></tr>
+            <tr><td>Received</td><td class="num" id="netRecv">{{ snapshot.network.bytes_recv_mb }} MB</td></tr>
+            <tr><td>Packets (in/out)</td><td class="num" id="netPkts">{{ snapshot.network.packets_recv }} / {{ snapshot.network.packets_sent }}</td></tr>
+            <tr><td>Errors (in/out)</td><td class="num {{ 'bad' if snapshot.network.errors_in or snapshot.network.errors_out }}"
+                id="netErrs">{{ snapshot.network.errors_in }} / {{ snapshot.network.errors_out }}</td></tr>
+            <tr><td>Drops (in/out)</td><td class="num" id="netDrops">{{ snapshot.network.drops_in }} / {{ snapshot.network.drops_out }}</td></tr>
+        </table>
+    </div>
+
+    <div class="panel panel-wide">
+        <div class="panel-head">
+            <h2>Recent incidents</h2>
+            <a class="link" href="{{ url_for('web.incidents') }}">view all →</a>
+        </div>
+        {% if recent %}
+        <table class="data-table">
+            <thead>
+                <tr><th>#</th><th>Title</th><th>Severity</th><th>Status</th><th>Age</th></tr>
+            </thead>
+            <tbody>
+            {% for inc in recent %}
+                <tr>
+                    <td>{{ inc.id }}</td>
+                    <td class="cell-title">{{ inc.title }}</td>
+                    <td><span class="chip chip-sev-{{ inc.severity.value }}">{{ inc.severity.value }}</span></td>
+                    <td><span class="chip chip-st-{{ inc.status.value }}">{{ inc.status.value }}</span></td>
+                    <td class="muted">
+                        {%- set mins = ((now() - inc.created_at).total_seconds() // 60) | int -%}
+                        {% if mins < 60 %}{{ mins }}m
+                        {% elif mins < 1440 %}{{ (mins // 60) }}h{% else %}{{ (mins // 1440) }}d{% endif %}
+                    </td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="empty">No incidents yet — everything is quiet. 🎉</p>
+        {% endif %}
+    </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+// ---- Initial data embedded by the server ----
+const INITIAL = {{ snapshot | tojson }};
+const MAX_POINTS = 20;
+
+// Rolling history seeded from the server snapshot
+const history = {
+    labels: Array.from({length: 1}, (_, i) => 'now'),
+    cpu:    [INITIAL.cpu.usage_percent],
+    mem:    [INITIAL.memory.ram.usage_percent],
+};
+
+// ---- Chart defaults ----
+Chart.defaults.color = '#8b95a7';
+Chart.defaults.borderColor = 'rgba(139,149,167,.15)';
+const noAnim = {animation: false};
+
+// ---- CPU / Memory line charts ----
+function makeLineChart(id, label, color) {
+    return new Chart(document.getElementById(id), {
+        type: 'line',
+        data: {
+            labels: history.labels,
+            datasets: [{
+                label,
+                data: id === 'cpuChart' ? history.cpu : history.mem,
+                borderColor: color,
+                backgroundColor: color + '33',
+                fill: true,
+                tension: .35,
+                pointRadius: 2,
+            }],
+        },
+        options: {
+            ...noAnim,
+            scales: {
+                y: {min: 0, max: 100, ticks: {callback: v => v + '%'}},
+                x: {display: false},
+            },
+            plugins: {legend: {display: false}},
+        },
+    });
+}
+
+const cpuChart = makeLineChart('cpuChart', 'CPU %', '#4da3ff');
+const memChart = makeLineChart('memChart', 'RAM %', '#a78bfa');
+
+// ---- Disk horizontal bars (per partition) ----
+const diskChart = new Chart(document.getElementById('diskChart'), {
+    type: 'bar',
+    data: {
+        labels: INITIAL.disk.partitions.map(p => p.mountpoint),
+        datasets: [{
+            data: INITIAL.disk.partitions.map(p => p.usage_percent),
+            backgroundColor: INITIAL.disk.partitions.map(p =>
+                p.usage_percent >= 90 ? '#f87171' :
+                p.usage_percent >= 80 ? '#fbbf24' : '#34d399'),
+            borderRadius: 4,
+        }],
+    },
+    options: {
+        ...noAnim,
+        indexAxis: 'y',
+        scales: {
+            x: {min: 0, max: 100, ticks: {callback: v => v + '%'}},
+            y: {ticks: {font: {size: 11}}},
+        },
+        plugins: {legend: {display: false}},
+    },
+});
+
+// ---- Poll live metrics every 5 seconds ----
+async function refresh() {
+    try {
+        const res = await fetch('{{ url_for("web.api_metrics") }}', {
+            headers: {'Accept': 'application/json'},
+        });
+        if (!res.ok) return;              // session expired → keep last data
+        const snap = await res.json();
+
+        // rolling window
+        history.labels.push('');
+        history.cpu.push(snap.cpu.usage_percent);
+        history.mem.push(snap.memory.ram.usage_percent);
+        if (history.labels.length > MAX_POINTS) {
+            history.labels.shift(); history.cpu.shift(); history.mem.shift();
+        }
+        cpuChart.update('none');
+        memChart.update('none');
+
+        // disk bars
+        diskChart.data.labels = snap.disk.partitions.map(p => p.mountpoint);
+        diskChart.data.datasets[0].data = snap.disk.partitions.map(p => p.usage_percent);
+        diskChart.data.datasets[0].backgroundColor = snap.disk.partitions.map(p =>
+            p.usage_percent >= 90 ? '#f87171' :
+            p.usage_percent >= 80 ? '#fbbf24' : '#34d399');
+        diskChart.update('none');
+
+        // footers
+        document.getElementById('cpuFoot').textContent =
+            `${snap.cpu.usage_percent}% of ${snap.cpu.core_count_logical} cores` +
+            (snap.cpu.frequency_mhz ? ` · ${snap.cpu.frequency_mhz} MHz` : '');
+        document.getElementById('memFoot').textContent =
+            `${snap.memory.ram.used_gb} / ${snap.memory.ram.total_gb} GB RAM ` +
+            `(${snap.memory.ram.usage_percent}%) · swap ${snap.memory.swap.usage_percent}%`;
+        document.getElementById('diskFoot').textContent =
+            `worst partition ${snap.disk.worst_usage_percent}%`;
+
+        const n = snap.network;
+        document.getElementById('netSent').textContent = n.bytes_sent_mb + ' MB';
+        document.getElementById('netRecv').textContent = n.bytes_recv_mb + ' MB';
+        document.getElementById('netPkts').textContent = `${n.packets_recv} / ${n.packets_sent}`;
+        document.getElementById('netErrs').textContent = `${n.errors_in} / ${n.errors_out}`;
+        document.getElementById('netErrs').classList.toggle('bad', !!(n.errors_in || n.errors_out));
+        document.getElementById('netDrops').textContent = `${n.drops_in} / ${n.drops_out}`;
+    } catch (e) {
+        // network blip — next tick will retry
+    }
+}
+setInterval(refresh, 5000);
+</script>
+{% endblock %}

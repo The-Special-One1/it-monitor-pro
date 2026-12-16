@@ -39,6 +39,16 @@ def create_app(config_name: str = None) -> Flask:
     config = get_config(config_name)
     app.config.from_object(config)
 
+    # SQLite needs its parent folder to exist (fresh clones have none)
+    db_uri = app.config.get("SQLALCHEMY_DATABASE_URI", "")
+    if db_uri.startswith("sqlite:///"):
+        db_path = db_uri.replace("sqlite:///", "", 1)
+        if db_path and db_path != ":memory:" and not db_path.startswith("file:"):
+            from pathlib import Path
+            Path(db_path).expanduser().resolve().parent.mkdir(
+                parents=True, exist_ok=True
+            )
+
     # ----------------------------------------------------------------
     # 2. Initialize extensions (db, jwt, cors, etc.)
     # ----------------------------------------------------------------
@@ -70,6 +80,9 @@ def create_app(config_name: str = None) -> Flask:
 
     from app.api.alerts import alerts_bp
     app.register_blueprint(alerts_bp)  # url_prefix already set in blueprint
+
+    from app.web.routes import web_bp
+    app.register_blueprint(web_bp)     # session-auth HTML dashboard (/dashboard)
     
     # ----------------------------------------------------------------
     # 4. Root endpoint - API discovery
